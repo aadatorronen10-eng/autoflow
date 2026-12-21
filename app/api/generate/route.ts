@@ -11,17 +11,34 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json();
+        const body = await req.json();
     const { mode, inputs, language = "English" } = body;
-        if (body.prompt) {
+
+    if (body.prompt) {
       const ai = new GoogleGenAI({ apiKey });
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash-lite",
-        contents: body.prompt,
-        config: { responseMimeType: "application/json" },
-      });
-      return NextResponse.json(JSON.parse(response.text || "{}"));
+      const models = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
+      let text = "{}";
+      let lastErr: any = null;
+
+      for (const m of models) {
+        try {
+          const response = await ai.models.generateContent({
+            model: m,
+            contents: body.prompt,
+            config: { responseMimeType: "application/json" },
+          });
+          text = response.text || "{}";
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      if (lastErr) throw lastErr;
+      return NextResponse.json(JSON.parse(text));
     }
+
 
 
     // Jos käyttäjä antoi URL-osoitteen, haetaan sivun tekstiä taustalla
@@ -150,17 +167,34 @@ Required JSON structure:
 }`;
     }
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash-lite",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-      },
-    });
+        const models = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
+    let text = "{}";
+    let lastErr: any = null;
 
-    const text = response.text || "{}";
+    for (const m of models) {
+      try {
+        const response = await ai.models.generateContent({
+          model: m,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+          },
+        });
+        text = response.text || "{}";
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    if (lastErr) throw lastErr;
     const parsed = JSON.parse(text);
     return NextResponse.json({ result: parsed });
+
+
+    
+   
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unknown error occurred";
     return NextResponse.json({ error: message }, { status: 500 });
