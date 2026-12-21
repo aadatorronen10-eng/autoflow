@@ -6,8 +6,8 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 const newsreader = Newsreader({ subsets: ["latin"], variable: "--font-serif" });
 
 export const metadata: Metadata = {
-  title: "MarketFlow AI Studio — SEO, Ads & Lifecycle Automation",
-  description: "Generate and automate high-converting SEO Meta Tags, Gig SEO, Meta Ads, and Email/SMS Flows with AI Autopilot.",
+  title: "AI Marketing & Copywriting Tool for Ecommerce | MarketFlow",
+  description: "Boost your online sales with our AI marketing and copywriting tool for ecommerce. Generate high-converting product descriptions and ads instantly.",
 };
 
 export default function RootLayout({
