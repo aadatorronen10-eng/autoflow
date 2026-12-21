@@ -20,16 +20,19 @@ import {
   X,
   Globe,
   Camera,
-  Share2,
   Trash2,
   Lock,
   Crown,
   ShoppingBag,
   Video,
+  Rocket,
+  Download,
+  TrendingUp,
 } from "lucide-react";
 
 type TabType =
   | "dashboard"
+  | "campaign"
   | "seo"
   | "gig"
   | "ads"
@@ -54,8 +57,7 @@ interface AgentLog {
   status: "Completed" | "Scheduled";
 }
 
-// VAIHDA TÄHÄN OMA STRIPE PAYMENT LINK -OSOITTEESI KUN LUOT SEN STRIPESSÄ:
-const STRIPE_PAYMENT_LINK = "https://buy.stripe.com/9B67sLfCN8IDdT7ajs4Rq03";
+const STRIPE_PAYMENT_LINK = "https://stripe.com";
 const FREE_LIMIT = 3;
 
 export default function MarketFlowApp() {
@@ -78,12 +80,12 @@ export default function MarketFlowApp() {
     gig: false,
   });
 
-  // Integraatiot (Kaikki verkkokaupat + TikTok + Instagram + Email + TikTok Pixel)
+  // Integraatiot
   const [integrations, setIntegrations] = useState({
     storePlatform: "Shopify",
     storeUrl: "",
     storeApiKey: "",
-    emailProvider: "Universal SMTP / Resend",
+    emailProvider: "Resend API",
     emailKey: "",
     senderEmail: "",
     instagramId: "",
@@ -95,6 +97,10 @@ export default function MarketFlowApp() {
     makeWebhook: "",
   });
   const [savedNotice, setSavedNotice] = useState(false);
+
+  // Suora sähköpostilähetys
+  const [recipientEmail, setRecipientEmail] = useState("");
+  const [sendingIndex, setSendingIndex] = useState<number | null>(null);
 
   useEffect(() => {
     const savedA = localStorage.getItem("mf_assets");
@@ -109,7 +115,6 @@ export default function MarketFlowApp() {
     if (savedP) setAutopilot(JSON.parse(savedP));
     if (savedPro === "true") setIsPro(true);
 
-    // Tarkista paluuosoite Stripestä (?pro=activated)
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       if (params.get("pro") === "activated") {
@@ -120,7 +125,6 @@ export default function MarketFlowApp() {
     }
   }, []);
 
-  // TikTok Pixel -seurantakoodi oman SaaS-myynnin mittaamiseen
   useEffect(() => {
     if (!integrations.tiktokPixelId || typeof window === "undefined") return;
     const w = window as any;
@@ -162,7 +166,7 @@ export default function MarketFlowApp() {
         }),
       });
     } catch {
-      // Webhook-virhe ei kaada käyttöliittymää
+      // Webhook-virhe ei keskeytä sovellusta
     }
   };
 
@@ -182,7 +186,8 @@ export default function MarketFlowApp() {
       (type === "SEO Meta Tags" && autopilot.seo) ||
       (type === "Meta & TikTok Ads" && autopilot.ads) ||
       (type === "Email & SMS Flows" && autopilot.email) ||
-      (type === "Gig SEO" && autopilot.gig);
+      (type === "Gig SEO" && autopilot.gig) ||
+      (type === "1-Click Full Campaign" && (autopilot.seo || autopilot.ads || autopilot.email));
 
     if (autoEnabled) {
       addAgentLog(`Auto-dispatched ${type}: ${title}`, integrations.storePlatform || "Connected Channels", "Completed");
@@ -209,7 +214,33 @@ export default function MarketFlowApp() {
     setTimeout(() => setCopiedKey(null), 1800);
   };
 
+  // CSV-vienti some-ajastimiin (Buffer, Hootsuite, Meta Business Suite)
+  const downloadSocialCSV = (campaignName: string, posts: { platform: string; text: string; hashtags?: string }[]) => {
+    const tomorrow = new Date();
+    const rows = [["Date", "Time", "Platform", "Caption & Ad Copy", "Hashtags", "Link URL"]];
+    posts.forEach((p, idx) => {
+      const d = new Date(tomorrow);
+      d.setDate(tomorrow.getDate() + idx + 1);
+      const dateStr = d.toISOString().split("T")[0];
+      const safeText = `"${(p.text || "").replace(/"/g, '""')}"`;
+      const safeTags = `"${(p.hashtags || "").replace(/"/g, '""')}"`;
+      rows.push([dateStr, "10:00", p.platform, safeText, safeTags, integrations.storeUrl || "https://yourstore.com"]);
+    });
+    const csvContent = "data:text/csv;charset=utf-8," + rows.map((r) => r.join(",")).join("\n");
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `${campaignName.replace(/\s+/g, "_")}_Social_Schedule.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    addAgentLog(`Exported Social Scheduler CSV for "${campaignName}"`, "Buffer / Meta / TikTok", "Completed");
+  };
+
   // --- LOMAKKEIDEN TILAT ---
+  const [campaignForm, setCampaignForm] = useState({ url: "", product: "", offer: "", audience: "" });
+  const [campaignResult, setCampaignResult] = useState<any>(null);
+
   const [seoForm, setSeoForm] = useState({ url: "", keyword: "", pageType: "Product Page", brand: "", content: "" });
   const [seoResult, setSeoResult] = useState<any>(null);
 
@@ -233,40 +264,10 @@ export default function MarketFlowApp() {
     offer: "",
   });
   const [emailResult, setEmailResult] = useState<any>(null);
-    const [recipientEmail, setRecipientEmail] = useState("");
-  const [sendingIndex, setSendingIndex] = useState<number | null>(null);
 
-  const handleSendEmailNow = async (subject: string, body: string, index: number) => {
-    if (!recipientEmail) {
-      alert("Syötä ensin vastaanottajan sähköpostiosoite!");
-      return;
-    }
-    setSendingIndex(index);
-    try {
-      const res = await fetch("/api/send-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          to: recipientEmail,
-          subject,
-          body,
-          provider: integrations.emailProvider,
-          senderEmail: integrations.senderEmail,
-          emailKey: integrations.emailKey,
-        }),
-      });
-      const json = await res.json();
-      if (json.error) throw new Error(json.error);
-      alert(`Sähköposti lähetetty onnistuneesti (${json.method}) osoitteeseen ${recipientEmail}!`);
-      addAgentLog(`Sent email "${subject}" to ${recipientEmail}`, json.method, "Completed");
-    } catch (err: any) {
-      alert("Lähetysvirhe: " + err.message);
-    } finally {
-      setSendingIndex(null);
-    }
-  };
-
-
+  // AI Agent Audit -tila
+  const [auditUrl, setAuditUrl] = useState("");
+  const [auditResult, setAuditResult] = useState<any>(null);
   const callAI = async (prompt: string) => {
     if (!checkUsageLimit()) return null;
     setLoading(true);
@@ -286,6 +287,100 @@ export default function MarketFlowApp() {
       setLoading(false);
     }
   };
+
+  const handleSendEmailNow = async (subject: string, body: string, index: number, customTo?: string) => {
+    const targetTo = customTo || recipientEmail;
+    if (!targetTo) {
+      alert("Syötä ensin vastaanottajan sähköpostiosoite!");
+      return;
+    }
+    setSendingIndex(index);
+    try {
+      const res = await fetch("/api/send-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          to: targetTo,
+          subject,
+          body,
+          provider: integrations.emailProvider,
+          senderEmail: integrations.senderEmail,
+          emailKey: integrations.emailKey,
+        }),
+      });
+      const json = await res.json();
+      if (json.error) throw new Error(json.error);
+      alert(`Sähköposti lähetetty onnistuneesti (${json.method}) osoitteeseen ${targetTo}!`);
+      addAgentLog(`Sent email "${subject}" to ${targetTo}`, json.method, "Completed");
+    } catch (err: any) {
+      alert("Lähetysvirhe: " + err.message);
+    } finally {
+      setSendingIndex(null);
+    }
+  };
+
+  // 1-Click Full Campaign Generator
+  const handleGenerateFullCampaign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetUrl = campaignForm.url || integrations.storeUrl;
+    const prompt = `You are an elite full-stack e-commerce marketing director. Generate a COMPLETE multi-channel marketing campaign from this single product/store input in English. Return ONLY pure JSON:
+    Inputs: Store/Product URL: ${targetUrl}, Product Name: ${campaignForm.product}, Offer: ${campaignForm.offer}, Target Audience: ${campaignForm.audience}.
+    JSON format:
+    {
+      "seo": {
+        "meta_title": "50-60 char click-worthy SEO title",
+        "meta_description": "140-155 char persuasive SEO description",
+        "h1": "Optimized H1 heading"
+      },
+      "meta_ad": {
+        "primary_text": "High-converting Facebook & Instagram ad copy",
+        "headline": "Punchy headline under 40 chars",
+        "link_description": "Under 30 chars"
+      },
+      "tiktok": {
+        "hook": "0-3s viral visual & spoken hook",
+        "script": "15-20s TikTok video script",
+        "hashtags": "#tag1 #tag2 #tag3 #tag4 #tag5"
+      },
+      "emails": [
+        {"step": "Email 1 (Instant / 1h)", "subject": "Subject <50 chars", "body": "Persuasive email body with {{ first_name }}"},
+        {"step": "Email 2 (24h Reminder)", "subject": "Subject <50 chars", "body": "Benefit & social proof email body"},
+        {"step": "Email 3 (48h Last Chance)", "subject": "Subject <50 chars", "body": "Urgency offer email body"}
+      ]
+    }`;
+    const res = await callAI(prompt);
+    if (res) {
+      setCampaignResult(res);
+      saveAsset("1-Click Full Campaign", campaignForm.product || targetUrl, res);
+    }
+  };
+
+  // AI Agent Weekly Growth Audit
+  const handleRunGrowthAudit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = auditUrl || integrations.storeUrl;
+    if (!target) {
+      alert("Syötä verkkokaupan tai sivuston URL-osoite!");
+      return;
+    }
+    const prompt = `You are an AI Growth & Competitor Strategist. Analyze this e-commerce store URL (${target}, platform: ${integrations.storePlatform}) and create a Weekly Growth Audit & 3-Campaign Action Plan in English. Return ONLY pure JSON:
+    {
+      "seo_gaps": ["3 specific SEO & conversion improvements for this store"],
+      "competitor_angle": "How to beat competitors in this niche with better hooks & offers",
+      "weekly_campaigns": [
+        {"day": "Monday", "channel": "SEO & Google", "idea": "Actionable SEO update", "ready_copy": "Ready-to-use title/meta snippet"},
+        {"day": "Wednesday", "channel": "TikTok & Instagram", "idea": "Viral product angle", "ready_copy": "Ready-to-post social caption & hook"},
+        {"day": "Friday", "channel": "Email Marketing", "idea": "Weekend conversion blast", "ready_copy": "Ready-to-send email subject & body"}
+      ]
+    }`;
+    const res = await callAI(prompt);
+    if (res) {
+      setAuditResult(res);
+      saveAsset("Weekly Growth Audit", target, res);
+      addAgentLog(`Completed Weekly Growth Audit for ${target}`, "AI Growth Agent", "Completed");
+    }
+  };
+
   const handleGenerateSEO = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetUrl = seoForm.url || integrations.storeUrl;
@@ -373,7 +468,13 @@ export default function MarketFlowApp() {
   };
 
   const navItems = [
-    { group: "OVERVIEW", items: [{ id: "dashboard", label: "Dashboard", icon: LayoutDashboard }] },
+    {
+      group: "OVERVIEW",
+      items: [
+        { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+        { id: "campaign", label: "1-Click Full Campaign", icon: Rocket },
+      ],
+    },
     {
       group: "GENERATE",
       items: [
@@ -387,7 +488,7 @@ export default function MarketFlowApp() {
       group: "WORKSPACE",
       items: [
         { id: "library", label: "Asset Library", icon: FolderOpen },
-        { id: "agent", label: "AI Agent & Autopilot", icon: Bot, proOnly: true },
+        { id: "agent", label: "AI Agent & Growth Audit", icon: Bot, proOnly: true },
         { id: "integrations", label: "Integrations", icon: Plug, proOnly: true },
       ],
     },
@@ -402,10 +503,7 @@ export default function MarketFlowApp() {
       {showPaywall && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-7 shadow-2xl border border-slate-200 space-y-5 relative">
-            <button
-              onClick={() => setShowPaywall(false)}
-              className="absolute top-5 right-5 text-slate-400 hover:text-slate-700"
-            >
+            <button onClick={() => setShowPaywall(false)} className="absolute top-5 right-5 text-slate-400 hover:text-slate-700">
               <X className="w-5 h-5" />
             </button>
             <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
@@ -414,18 +512,18 @@ export default function MarketFlowApp() {
             <div>
               <h2 className="text-2xl font-serif text-slate-900">Upgrade to MarketFlow Pro</h2>
               <p className="text-sm text-slate-500 mt-1">
-                You have reached your free limit ({FREE_LIMIT} generations) or selected a Pro Autopilot feature.
+                Unlock unlimited 1-Click Campaigns, CSV Social Exports, Direct Email Dispatch, and AI Growth Audits.
               </p>
             </div>
             <ul className="space-y-2.5 text-sm text-slate-700 bg-slate-50 p-4 rounded-2xl">
               <li className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" /> Unlimited SEO, Meta & TikTok Ads & Email Flows
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" /> Unlimited 1-Click Full Campaigns (SEO + Ads + Emails)
               </li>
               <li className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" /> Full AI Agent Autopilot & Scheduled Publishing
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" /> Social Media Scheduler CSV Exports (Buffer / Meta / TikTok)
               </li>
               <li className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" /> Direct Store, TikTok Shop & Email Integrations
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" /> AI Agent Store Audits & Direct Email Dispatch
               </li>
             </ul>
             <a
@@ -436,16 +534,6 @@ export default function MarketFlowApp() {
             >
               Unlock Unlimited Pro — $19/month →
             </a>
-            <button
-              onClick={() => {
-                setIsPro(true);
-                localStorage.setItem("mf_is_pro", "true");
-                setShowPaywall(false);
-              }}
-              className="block w-full text-center text-[11px] text-slate-400 hover:text-slate-600"
-            >
-              (Demo Preview: Click here to simulate unlocked Pro mode)
-            </button>
           </div>
         </div>
       )}
@@ -529,7 +617,7 @@ export default function MarketFlowApp() {
           </nav>
         </div>
 
-        {/* PLAN STATUS CARD IN SIDEBAR */}
+        {/* PLAN STATUS CARD */}
         <div className="mt-8 bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-800">{isPro ? "PRO PLAN ACTIVE" : "FREE TRIAL"}</span>
@@ -568,17 +656,14 @@ export default function MarketFlowApp() {
                   Everything you generated, scheduled and published in one place.
                 </p>
               </div>
-              {!isPro && (
-                <button
-                  onClick={() => setShowPaywall(true)}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 self-start shadow-xs"
-                >
-                  <Crown className="w-4 h-4" /> Unlock Pro Autopilot
-                </button>
-              )}
+              <button
+                onClick={() => setActiveTab("campaign")}
+                className="bg-[#062822] hover:bg-emerald-900 text-white px-5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 self-start shadow-xs"
+              >
+                <Rocket className="w-4 h-4 text-emerald-400" /> 1-Click Full Campaign
+              </button>
             </div>
 
-            {/* TOP METRIC CARDS */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               <div className="bg-gradient-to-br from-white to-emerald-50/40 border border-slate-200/80 rounded-2xl p-6 shadow-xs">
                 <div className="text-xs font-semibold tracking-wider text-slate-400 uppercase mb-2">
@@ -623,7 +708,7 @@ export default function MarketFlowApp() {
                 </div>
                 {logs.length === 0 && assets.length === 0 ? (
                   <div className="border border-dashed border-slate-200 rounded-xl p-6 text-center text-xs text-slate-400">
-                    No activity yet. Generate an asset or enable AI Autopilot.
+                    No activity yet. Launch a 1-Click Campaign to get started.
                   </div>
                 ) : (
                   <div className="space-y-2.5 max-h-36 overflow-y-auto">
@@ -646,12 +731,13 @@ export default function MarketFlowApp() {
 
             <div>
               <h2 className="text-lg font-semibold text-slate-900 mb-4">Start something new</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {[
-                  { id: "seo", title: "On-page SEO", desc: "Meta titles, descriptions & Google SERP preview for any store.", icon: Search },
+                  { id: "campaign", title: "1-Click Full Campaign", desc: "1 product URL -> SEO + Meta/TikTok Ads + 3 Emails at once.", icon: Rocket },
+                  { id: "seo", title: "On-page SEO", desc: "Meta titles, descriptions & Google SERP preview.", icon: Search },
+                  { id: "ads", title: "Meta & TikTok Shop ads", desc: "Ad copy, TikTok viral scripts & CSV scheduler export.", icon: Megaphone },
+                  { id: "email", title: "Universal Email & SMS", desc: "3-step sequences + direct email dispatch.", icon: Mail },
                   { id: "gig", title: "Marketplace gig SEO", desc: "Fiverr & Legiit titles, tags and descriptions.", icon: Store },
-                  { id: "ads", title: "Meta & TikTok Shop ads", desc: "Facebook/Instagram copy, TikTok viral scripts & hashtags.", icon: Megaphone },
-                  { id: "email", title: "Universal Email & SMS", desc: "Three-step sequences for any email platform.", icon: Mail },
                 ].map((card) => {
                   const Icon = card.icon;
                   return (
@@ -673,6 +759,117 @@ export default function MarketFlowApp() {
                 })}
               </div>
             </div>
+          </div>
+        )}
+        {/* 1B. 1-CLICK FULL CAMPAIGN GENERATOR */}
+        {activeTab === "campaign" && (
+          <div className="space-y-6">
+            <div>
+              <div className="text-xs font-semibold tracking-wider text-emerald-600 uppercase mb-1">ALL-IN-ONE LAUNCHER</div>
+              <h1 className="text-2xl font-serif text-slate-900">1-Click Full Campaign Generator</h1>
+              <p className="text-sm text-slate-500">
+                Enter one product URL or name—generate Google SEO, Meta Ads, TikTok Script & 3-step Email Flow simultaneously.
+              </p>
+            </div>
+            <form onSubmit={handleGenerateFullCampaign} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Product / Store URL</label>
+                  <input
+                    value={campaignForm.url}
+                    onChange={(e) => setCampaignForm({ ...campaignForm, url: e.target.value })}
+                    placeholder={integrations.storeUrl || "https://yourstore.com"}
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Product or Service Name *</label>
+                  <input
+                    required
+                    value={campaignForm.product}
+                    onChange={(e) => setCampaignForm({ ...campaignForm, product: e.target.value })}
+                    placeholder="e.g., Nordic Peak Specialty Coffee Bundle"
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Target Audience *</label>
+                  <input
+                    required
+                    value={campaignForm.audience}
+                    onChange={(e) => setCampaignForm({ ...campaignForm, audience: e.target.value })}
+                    placeholder="e.g., Home baristas & remote workers"
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Offer / Discount Code *</label>
+                  <input
+                    required
+                    value={campaignForm.offer}
+                    onChange={(e) => setCampaignForm({ ...campaignForm, offer: e.target.value })}
+                    placeholder="e.g., 15% OFF with code BREW15 + Free Shipping"
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+              </div>
+              <button
+                disabled={loading}
+                className="bg-[#062822] hover:bg-emerald-900 text-white px-6 py-3 rounded-xl text-sm font-semibold flex items-center gap-2"
+              >
+                <Rocket className="w-4 h-4 text-emerald-400" />
+                {loading ? "Building Full Multi-Channel Campaign..." : "Launch 1-Click Full Campaign"}
+              </button>
+            </form>
+
+            {campaignResult && (
+              <div className="space-y-5">
+                <div className="flex justify-end">
+                  <button
+                    onClick={() =>
+                      downloadSocialCSV(campaignForm.product, [
+                        { platform: "Instagram & Facebook", text: campaignResult.meta_ad?.primary_text },
+                        { platform: "TikTok", text: `${campaignResult.tiktok?.hook} — ${campaignResult.tiktok?.script}`, hashtags: campaignResult.tiktok?.hashtags },
+                      ])
+                    }
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2 rounded-xl flex items-center gap-2"
+                  >
+                    <Download className="w-4 h-4" /> Export Social Scheduler CSV (Buffer / Meta / TikTok)
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
+                    <div className="text-xs font-bold uppercase text-emerald-700">1. Google SEO Meta Tags</div>
+                    <div className="text-sm font-semibold">Title: {campaignResult.seo?.meta_title}</div>
+                    <div className="text-xs text-slate-600">Description: {campaignResult.seo?.meta_description}</div>
+                    <div className="text-xs text-slate-500">H1: {campaignResult.seo?.h1}</div>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
+                    <div className="text-xs font-bold uppercase text-emerald-700">2. Meta Ad (Facebook & Instagram)</div>
+                    <div className="text-sm font-semibold">Headline: {campaignResult.meta_ad?.headline}</div>
+                    <div className="text-xs text-slate-600 whitespace-pre-line">{campaignResult.meta_ad?.primary_text}</div>
+                  </div>
+                </div>
+
+                <div className="bg-slate-900 text-white rounded-2xl p-5 space-y-2">
+                  <div className="text-xs font-bold uppercase text-emerald-400">3. TikTok Viral Script</div>
+                  <div className="text-sm"><strong>Hook (0–3s):</strong> {campaignResult.tiktok?.hook}</div>
+                  <div className="text-xs text-slate-300">{campaignResult.tiktok?.script}</div>
+                  <div className="text-xs text-emerald-300">{campaignResult.tiktok?.hashtags}</div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+                  <div className="text-xs font-bold uppercase text-emerald-700">4. 3-Step Email Sequence</div>
+                  {campaignResult.emails?.map((em: any, idx: number) => (
+                    <div key={idx} className="bg-slate-50 p-3.5 rounded-xl text-xs space-y-1">
+                      <div className="font-bold text-slate-800">{em.step} — Subject: {em.subject}</div>
+                      <div className="text-slate-600 whitespace-pre-line">{em.body}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -881,12 +1078,13 @@ export default function MarketFlowApp() {
             )}
           </div>
         )}
+
         {/* 4. META & TIKTOK SHOP ADS */}
         {activeTab === "ads" && (
           <div className="space-y-6">
             <div>
               <h1 className="text-2xl font-serif text-slate-900">Meta & TikTok Shop Ads Copy</h1>
-              <p className="text-sm text-slate-500">Generate Facebook/Instagram ad copy + viral TikTok video scripts & TikTok Shop listings.</p>
+              <p className="text-sm text-slate-500">Generate Facebook/Instagram ad copy + viral TikTok scripts & export CSV schedules.</p>
             </div>
             <form onSubmit={handleGenerateAds} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -954,7 +1152,24 @@ export default function MarketFlowApp() {
 
             {adsResult && (
               <div className="space-y-6">
-                {/* TIKTOK VIDEO & SHOP SECTION */}
+                <div className="flex justify-end">
+                  <button
+                    onClick={() =>
+                      downloadSocialCSV(adsForm.product, [
+                        ...(adsResult.primary_texts || []).map((pt: any) => ({ platform: "Instagram & Facebook", text: pt.text })),
+                        {
+                          platform: "TikTok",
+                          text: `${adsResult.tiktok_script?.hook_0_3s} ${adsResult.tiktok_script?.body_script}`,
+                          hashtags: adsResult.tiktok_script?.hashtags?.join(" "),
+                        },
+                      ])
+                    }
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2 rounded-xl flex items-center gap-2"
+                  >
+                    <Download className="w-4 h-4" /> Export CSV for Social Schedulers (Buffer / Meta / TikTok)
+                  </button>
+                </div>
+
                 {adsResult.tiktok_script && (
                   <div className="bg-gradient-to-br from-slate-900 to-[#062822] text-white rounded-2xl p-6 space-y-4">
                     <div className="flex items-center justify-between">
@@ -1012,7 +1227,6 @@ export default function MarketFlowApp() {
                     ))}
                   </div>
 
-                  {/* Live Feed Ad Preview */}
                   <div className="bg-white border border-slate-200 rounded-2xl p-6">
                     <div className="text-xs font-semibold text-slate-400 uppercase mb-3">Live Feed Ad Preview</div>
                     <div className="border border-slate-200 rounded-xl overflow-hidden max-w-sm mx-auto">
@@ -1045,7 +1259,6 @@ export default function MarketFlowApp() {
             )}
           </div>
         )}
-
         {/* 5. UNIVERSAL EMAIL & SMS FLOWS */}
         {activeTab === "email" && (
           <div className="space-y-6">
@@ -1124,7 +1337,7 @@ export default function MarketFlowApp() {
               </button>
             </form>
 
-                        {emailResult && (
+            {emailResult && (
               <div className="space-y-4">
                 <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
                   <div className="text-xs font-semibold text-emerald-900 flex-shrink-0">
@@ -1176,9 +1389,8 @@ export default function MarketFlowApp() {
                 </div>
               </div>
             )}
-            </div>
-            )}
-
+          </div>
+        )}
 
         {/* 6. ASSET LIBRARY */}
         {activeTab === "library" && (
@@ -1186,7 +1398,7 @@ export default function MarketFlowApp() {
             <div className="flex items-center justify-between">
               <div>
                 <h1 className="text-2xl font-serif text-slate-900">Asset Library</h1>
-                <p className="text-sm text-slate-500">All generated SEO, Ads, and Email campaigns saved locally.</p>
+                <p className="text-sm text-slate-500">All generated SEO, Ads, Full Campaigns & Email flows saved locally.</p>
               </div>
               {assets.length > 0 && (
                 <button
@@ -1203,7 +1415,7 @@ export default function MarketFlowApp() {
 
             {assets.length === 0 ? (
               <div className="bg-white border border-dashed border-slate-200 rounded-2xl p-12 text-center text-sm text-slate-400">
-                Your asset library is empty. Generate your first SEO, Ad, or Email campaign!
+                Your asset library is empty. Generate your first Full Campaign, SEO, Ad, or Email sequence!
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1230,36 +1442,79 @@ export default function MarketFlowApp() {
           </div>
         )}
 
-        {/* 7. AI AGENT & AUTOPILOT */}
+        {/* 7. AI AGENT, AUTOPILOT & WEEKLY GROWTH AUDIT */}
         {activeTab === "agent" && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h1 className="text-2xl font-serif text-slate-900">AI Agent & Autopilot</h1>
+                <h1 className="text-2xl font-serif text-slate-900">AI Agent & Growth Autopilot</h1>
                 <p className="text-sm text-slate-500">
-                  Automate SEO optimization, Email sequences, and Instagram/TikTok Shop publishing.
+                  Run weekly store & competitor audits, automate SEO, Email sequences & social publishing.
                 </p>
               </div>
               <button
-                onClick={() => {
-                  addAgentLog(
-                    `Manual AI Agent Cycle Executed (${integrations.storePlatform || "Store"} + TikTok + Email)`,
-                    "All Connected Channels"
-                  );
-                  triggerAutomationWebhook("MANUAL_AGENT_CYCLE", { status: "triggered" });
+                onClick={async () => {
+                  const targetStore = integrations.storeUrl || seoForm.url || "https://yourstore.com";
+                  const auditPrompt = `You are an E-Commerce Growth & Competitor Strategist. Analyze this store (${targetStore}) and generate a Weekly Growth Audit in English. Return ONLY pure JSON:
+                  {
+                    "competitor_gaps": ["3 specific SEO or ad hooks competitors are missing"],
+                    "weekly_campaigns": ["3 ready-to-launch campaign ideas for this week"],
+                    "priority_fix": "1 highest-impact conversion improvement for the store"
+                  }`;
+                  const res = await callAI(auditPrompt);
+                  if (res) {
+                    setAuditResult(res);
+                    addAgentLog(`Weekly Growth & Competitor Audit completed for ${targetStore}`, "AI Growth Agent", "Completed");
+                    triggerAutomationWebhook("WEEKLY_GROWTH_AUDIT", res);
+                  }
                 }}
+                disabled={loading}
                 className="bg-[#062822] hover:bg-emerald-900 text-white px-4 py-2.5 rounded-xl text-xs font-medium flex items-center gap-2 self-start"
               >
-                <Play className="w-3.5 h-3.5 text-emerald-400" /> Run Agent Cycle Now
+                <Play className="w-3.5 h-3.5 text-emerald-400" />
+                {loading ? "Running Store Audit..." : "Run Weekly Growth & Competitor Audit"}
               </button>
             </div>
+
+            {auditResult && (
+              <div className="bg-gradient-to-br from-emerald-50 to-white border border-emerald-200 rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+                    Latest AI Store & Competitor Audit Report
+                  </span>
+                  <button
+                    onClick={() => copyText(JSON.stringify(auditResult, null, 2), "audit-copy")}
+                    className="text-xs text-emerald-700 font-medium flex items-center gap-1"
+                  >
+                    {copiedKey === "audit-copy" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copy Audit
+                  </button>
+                </div>
+                <div className="bg-white p-4 rounded-xl border border-emerald-100 text-sm">
+                  <strong className="text-emerald-900">Priority Conversion Fix:</strong> {auditResult.priority_fix}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div className="bg-white p-4 rounded-xl border border-slate-200/80 space-y-1.5">
+                    <div className="font-bold text-slate-900 uppercase">Competitor Gaps to Exploit</div>
+                    {auditResult.competitor_gaps?.map((g: string, i: number) => (
+                      <div key={i} className="text-slate-600">• {g}</div>
+                    ))}
+                  </div>
+                  <div className="bg-white p-4 rounded-xl border border-slate-200/80 space-y-1.5">
+                    <div className="font-bold text-slate-900 uppercase">3 Weekly Campaign Plans</div>
+                    {auditResult.weekly_campaigns?.map((c: string, i: number) => (
+                      <div key={i} className="text-slate-600">• {c}</div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {[
                 {
                   key: "seo",
                   title: "E-Commerce SEO Autopilot",
-                  desc: "Automatically pushes generated Meta Tags to your connected store (Shopify, WooCommerce, etc.) via API/Webhook.",
+                  desc: "Automatically pushes generated Meta Tags to your connected store via API/Webhook.",
                 },
                 {
                   key: "email",
@@ -1306,7 +1561,7 @@ export default function MarketFlowApp() {
               <h3 className="font-semibold text-slate-900 mb-4">Agent Activity Log</h3>
               {logs.length === 0 ? (
                 <div className="text-xs text-slate-400 text-center py-6 border border-dashed border-slate-200 rounded-xl">
-                  No agent actions recorded yet. Toggle an autopilot switch above or click "Run Agent Cycle Now".
+                  No agent actions recorded yet. Run a Weekly Growth Audit or toggle an autopilot switch above.
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -1327,7 +1582,7 @@ export default function MarketFlowApp() {
           </div>
         )}
 
-        {/* 8. INTEGRATIONS (ALL STORES + TIKTOK SHOP + PIXEL + EMAIL + INSTAGRAM) */}
+        {/* 8. INTEGRATIONS */}
         {activeTab === "integrations" && (
           <div className="space-y-6">
             <div>
@@ -1346,7 +1601,6 @@ export default function MarketFlowApp() {
               }}
               className="bg-white border border-slate-200 rounded-2xl p-6 space-y-6"
             >
-              {/* Universal E-commerce Store */}
               <div className="space-y-3">
                 <div className="flex items-center gap-2 font-semibold text-sm text-slate-900">
                   <Globe className="w-4 h-4 text-emerald-600" /> E-Commerce Store (Any Platform)
@@ -1380,7 +1634,6 @@ export default function MarketFlowApp() {
                 </div>
               </div>
 
-              {/* TikTok & TikTok Shop */}
               <div className="space-y-3 pt-3 border-t border-slate-100">
                 <div className="flex items-center gap-2 font-semibold text-sm text-slate-900">
                   <ShoppingBag className="w-4 h-4 text-emerald-600" /> TikTok Business, TikTok Shop & Tracking Pixel
@@ -1414,10 +1667,9 @@ export default function MarketFlowApp() {
                 </div>
               </div>
 
-              {/* Email Sending */}
               <div className="space-y-3 pt-3 border-t border-slate-100">
                 <div className="flex items-center gap-2 font-semibold text-sm text-slate-900">
-                  <Mail className="w-4 h-4 text-emerald-600" /> Email Sending Provider (Universal SMTP / API)
+                  <Mail className="w-4 h-4 text-emerald-600" /> Email Sending Provider (Resend / Gmail / SMTP)
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <select
@@ -1429,7 +1681,6 @@ export default function MarketFlowApp() {
                     <option>Gmail (App Password)</option>
                     <option>SendGrid / Mailgun API</option>
                     <option>Klaviyo / Mailchimp</option>
-
                   </select>
                   <input
                     value={integrations.senderEmail}
@@ -1441,13 +1692,12 @@ export default function MarketFlowApp() {
                     type="password"
                     value={integrations.emailKey}
                     onChange={(e) => setIntegrations({ ...integrations, emailKey: e.target.value })}
-                    placeholder="API Key or SMTP Password"
+                    placeholder="API Key or Gmail App Password"
                     className="border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
                   />
                 </div>
               </div>
 
-              {/* Instagram & Automation Webhook */}
               <div className="space-y-3 pt-3 border-t border-slate-100">
                 <div className="flex items-center gap-2 font-semibold text-sm text-slate-900">
                   <Camera className="w-4 h-4 text-emerald-600" /> Instagram & Make.com / Zapier Automation Webhook
