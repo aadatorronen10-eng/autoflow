@@ -233,6 +233,39 @@ export default function MarketFlowApp() {
     offer: "",
   });
   const [emailResult, setEmailResult] = useState<any>(null);
+    const [recipientEmail, setRecipientEmail] = useState("");
+  const [sendingIndex, setSendingIndex] = useState<number | null>(null);
+
+  const handleSendEmailNow = async (subject: string, body: string, index: number) => {
+    if (!recipientEmail) {
+      alert("Syötä ensin vastaanottajan sähköpostiosoite!");
+      return;
+    }
+    setSendingIndex(index);
+    try {
+      const res = await fetch("/api/send-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          to: recipientEmail,
+          subject,
+          body,
+          provider: integrations.emailProvider,
+          senderEmail: integrations.senderEmail,
+          emailKey: integrations.emailKey,
+        }),
+      });
+      const json = await res.json();
+      if (json.error) throw new Error(json.error);
+      alert(`Sähköposti lähetetty onnistuneesti (${json.method}) osoitteeseen ${recipientEmail}!`);
+      addAgentLog(`Sent email "${subject}" to ${recipientEmail}`, json.method, "Completed");
+    } catch (err: any) {
+      alert("Lähetysvirhe: " + err.message);
+    } finally {
+      setSendingIndex(null);
+    }
+  };
+
 
   const callAI = async (prompt: string) => {
     if (!checkUsageLimit()) return null;
@@ -1091,20 +1124,43 @@ export default function MarketFlowApp() {
               </button>
             </form>
 
-            {emailResult && (
+                        {emailResult && (
               <div className="space-y-4">
+                <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                  <div className="text-xs font-semibold text-emerald-900 flex-shrink-0">
+                    Direct Dispatch (Recipient Email):
+                  </div>
+                  <input
+                    type="email"
+                    value={recipientEmail}
+                    onChange={(e) => setRecipientEmail(e.target.value)}
+                    placeholder="customer@example.com"
+                    className="flex-1 bg-white border border-emerald-200 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+
                 {emailResult.emails?.map((em: any, i: number) => (
-                  <div key={i} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-2">
-                    <div className="flex justify-between items-center">
+                  <div key={i} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
+                    <div className="flex flex-wrap justify-between items-center gap-2">
                       <span className="font-bold text-slate-900">
                         {em.step} <span className="text-xs font-normal text-emerald-600">({em.delay})</span>
                       </span>
-                      <button
-                        onClick={() => copyText(`Subject: ${em.subject}\n\n${em.body}`, `em-${i}`)}
-                        className="text-xs flex items-center gap-1 text-slate-500 hover:text-emerald-600"
-                      >
-                        {copiedKey === `em-${i}` ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />} Copy Email
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={() => copyText(`Subject: ${em.subject}\n\n${em.body}`, `em-${i}`)}
+                          className="text-xs flex items-center gap-1 text-slate-500 hover:text-emerald-600"
+                        >
+                          {copiedKey === `em-${i}` ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />} Copy
+                        </button>
+                        <button
+                          disabled={sendingIndex === i}
+                          onClick={() => handleSendEmailNow(em.subject, em.body, i)}
+                          className="bg-[#062822] hover:bg-emerald-900 text-white text-xs font-medium px-3.5 py-1.5 rounded-lg flex items-center gap-1.5"
+                        >
+                          <Mail className="w-3.5 h-3.5 text-emerald-400" />
+                          {sendingIndex === i ? "Sending..." : "Send Email Now"}
+                        </button>
+                      </div>
                     </div>
                     <div className="text-sm font-medium text-slate-800">Subject: {em.subject}</div>
                     <div className="bg-slate-50 p-4 rounded-xl text-sm text-slate-700 whitespace-pre-line">{em.body}</div>
@@ -1120,8 +1176,9 @@ export default function MarketFlowApp() {
                 </div>
               </div>
             )}
-          </div>
-        )}
+            </div>
+            )}
+
 
         {/* 6. ASSET LIBRARY */}
         {activeTab === "library" && (
@@ -1368,10 +1425,11 @@ export default function MarketFlowApp() {
                     onChange={(e) => setIntegrations({ ...integrations, emailProvider: e.target.value })}
                     className="border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm"
                   >
-                    <option>Universal SMTP / Resend</option>
+                    <option>Resend API</option>
+                    <option>Gmail (App Password)</option>
                     <option>SendGrid / Mailgun API</option>
                     <option>Klaviyo / Mailchimp</option>
-                    <option>ActiveCampaign / Brevo</option>
+
                   </select>
                   <input
                     value={integrations.senderEmail}
