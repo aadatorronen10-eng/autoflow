@@ -55,7 +55,7 @@ interface AgentLog {
 }
 
 // VAIHDA TÄHÄN OMA STRIPE PAYMENT LINK -OSOITTEESI KUN LUOT SEN STRIPESSÄ:
-const STRIPE_PAYMENT_LINK = "https://stripe.com";
+const STRIPE_PAYMENT_LINK = "https://buy.stripe.com/9B67sLfCN8IDdT7ajs4Rq03";
 const FREE_LIMIT = 3;
 
 export default function MarketFlowApp() {
