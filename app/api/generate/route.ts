@@ -16,7 +16,7 @@ export async function POST(req: Request) {
 
     if (body.prompt) {
       const ai = new GoogleGenAI({ apiKey });
-      const models = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
+      const models = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
       let text = "{}";
       let lastErr: any = null;
 
@@ -167,7 +167,7 @@ Required JSON structure:
 }`;
     }
 
-        const models = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
+        const models = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
     let text = "{}";
     let lastErr: any = null;
 
