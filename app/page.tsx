@@ -305,7 +305,8 @@ export default function MarketFlowApp() {
   // 1. URL Campaign & Nano Banana Banner Studio
   const [campaignForm, setCampaignForm] = useState({ pageUrl: "", offer: "", bannerStyle: "Modern clean e-commerce product banner" });
   const [campaignResult, setCampaignResult] = useState<any>(null);
-  const [bannerImageUrl, setBannerImageUrl] = useState<string | null>(null);
+  const [bannerVariants, setBannerVariants] = useState<any[]>([]);
+
 
   // 2. X (Twitter) & LinkedIn Studio
   const [socialForm, setSocialForm] = useState({ topicOrUrl: "", goal: "Drive traffic & sales", tone: "Authoritative & engaging" });
@@ -356,7 +357,102 @@ export default function MarketFlowApp() {
     }
   };
 
-  // 1. URL CAMPAIGN + NANO BANANA BANNER GENEROINTI
+    
+
+  // Lataa valmis banneri (yhdistää AI-taustakuvan + otsikon + CTA-napin yhdeksi PNG-kuvaksi)
+  const downloadComposedBanner = async (variant: any, index: number) => {
+    const canvas = document.createElement("canvas");
+    const isStory = variant.ratio === "9:16";
+    const isWide = variant.ratio === "16:9";
+    canvas.width = isWide ? 1280 : 1080;
+    canvas.height = isWide ? 720 : isStory ? 1920 : 1080;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    // 1. Taustaväri / Liukuväri (jos AI-kuvaa ei ole vielä ladattu)
+    const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    if (index === 0) {
+      grad.addColorStop(0, "#062822");
+      grad.addColorStop(1, "#0f5132");
+    } else if (index === 1) {
+      grad.addColorStop(0, "#1e293b");
+      grad.addColorStop(1, "#334155");
+    } else {
+      grad.addColorStop(0, "#7c2d12");
+      grad.addColorStop(1, "#b45309");
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // 2. Piirrä AI-kuva taustalle jos saatavilla
+    if (variant.imageUrl) {
+      await new Promise<void>((resolve) => {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = variant.imageUrl;
+      });
+    }
+
+    // 3. Tumma pehmeä liukuväri alareunaan luettavuuden varmistamiseksi
+    const overlay = ctx.createLinearGradient(0, canvas.height * 0.35, 0, canvas.height);
+    overlay.addColorStop(0, "rgba(0,0,0,0.05)");
+    overlay.addColorStop(1, "rgba(0,0,0,0.82)");
+    ctx.fillStyle = overlay;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // 4. Tarjous-badge ylälaitaan
+    const pad = 70;
+    if (variant.badge) {
+      ctx.fillStyle = "#10b981";
+      ctx.fillRect(pad, pad, 340, 54);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 24px sans-serif";
+      ctx.fillText(variant.badge.toUpperCase().slice(0, 24), pad + 24, pad + 36);
+    }
+
+    // 5. Otsikko ja alateksti
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold ${isWide ? 56 : 64}px sans-serif`;
+    const words = (variant.headline || "").split(" ");
+    let line = "";
+    let y = canvas.height - (isStory ? 440 : 320);
+    for (const word of words) {
+      const testLine = line + word + " ";
+      if (ctx.measureText(testLine).width > canvas.width - pad * 2) {
+        ctx.fillText(line, pad, y);
+        line = word + " ";
+        y += isWide ? 66 : 74;
+      } else {
+        line = testLine;
+      }
+    }
+    ctx.fillText(line, pad, y);
+
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "32px sans-serif";
+    ctx.fillText((variant.subtext || "").slice(0, 58), pad, y + 60);
+
+    // 6. CTA-painike alareunaan
+    const btnY = canvas.height - 140;
+    ctx.fillStyle = "#10b981";
+    ctx.fillRect(pad, btnY, 300, 72);
+    ctx.fillStyle = "#062822";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText(variant.cta || "SHOP NOW →", pad + 38, btnY + 46);
+
+    // Lataa tiedosto
+    const link = document.createElement("a");
+    link.download = `marketflow-banner-${index + 1}-${variant.ratio.replace(":", "x")}.png`;
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+  };
+
+  // 1. URL CAMPAIGN + 3 NANO BANANA BANNERIA
   const handleGenerateUrlCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetUrl = campaignForm.pageUrl || brandProfile.store_url || integrations.storeUrl;
@@ -364,53 +460,90 @@ export default function MarketFlowApp() {
       alert("Syötä ensin verkkokaupan tai tuotesivun URL-osoite!");
       return;
     }
-    setBannerImageUrl(null);
+    setBannerVariants([]);
 
-    const prompt = `Analyze the scraped webpage content from ${targetUrl} and create a complete, ready-to-publish marketing campaign in English. Return ONLY pure JSON with zero placeholders:
-    Offer/Promo: ${campaignForm.offer || "Best value & fast delivery"}.
+    const prompt = `Analyze the scraped webpage content from ${targetUrl} and create a complete multi-format ad banner suite & campaign in English. Return ONLY pure JSON with zero placeholders:
+    Offer/Promo: ${campaignForm.offer || "Limited Time Special Offer"}.
     JSON format:
     {
-      "campaign_title": "Short name for this page campaign",
-      "banner_headline": "Short punchy banner headline (max 8 words)",
-      "banner_subtext": "Supporting banner subtext (max 14 words)",
-      "image_generation_prompt": "Detailed visual prompt for generating a clean, high-converting commercial banner background image matching this product/page, with no messy text",
-      "ad_copy": "Ready-to-publish Facebook & Instagram primary ad text including the direct link ${targetUrl}",
+      "campaign_title": "Short campaign name",
+      "banners": [
+        {
+          "format_name": "Instagram & Facebook Feed (1:1)",
+          "ratio": "1:1",
+          "theme": "emerald",
+          "badge": "NEW ARRIVAL",
+          "headline": "Punchy headline max 6 words",
+          "subtext": "Clear benefit subtext max 10 words",
+          "cta": "SHOP NOW",
+          "image_prompt": "Clean bright studio product photography for this e-commerce item, minimalist modern aesthetic, soft natural lighting, no text"
+        },
+        {
+          "format_name": "Store Hero & Display Banner (16:9)",
+          "ratio": "16:9",
+          "theme": "warm",
+          "badge": "BESTSELLER",
+          "headline": "Benefit-driven hero headline max 7 words",
+          "subtext": "Compelling reason to buy today max 11 words",
+          "cta": "EXPLORE COLLECTION",
+          "image_prompt": "Warm lifestyle e-commerce photography showing this product in real daily use, sunlit modern interior, high resolution, no text"
+        },
+        {
+          "format_name": "TikTok & Reels Story Ad (9:16)",
+          "ratio": "9:16",
+          "theme": "bold",
+          "badge": "LIMITED OFFER",
+          "headline": "Scroll-stopping hook max 5 words",
+          "subtext": "Urgent offer subtext max 9 words",
+          "cta": "CLAIM OFFER",
+          "image_prompt": "Vibrant energetic vertical commercial product showcase with dynamic shadows and colorful studio backdrop, no text"
+        }
+      ],
+      "ad_copy": "Ready-to-publish Facebook & Instagram primary ad text including direct link ${targetUrl}",
       "seo_title": "Optimized SEO Meta Title (50-60 chars)",
       "seo_description": "Optimized SEO Meta Description (140-155 chars)"
     }`;
 
     const res = await callAI(prompt, targetUrl);
-    if (res) {
+    if (res && res.banners) {
       setCampaignResult(res);
-      await saveAsset("URL Campaign & Banner", res.campaign_title || targetUrl, res);
+      setBannerVariants(res.banners);
+      await saveAsset("URL Campaign & 3 Banners", res.campaign_title || targetUrl, res);
 
       if (autopilot.urlCampaign) {
-        addAgentLog(`Auto-renewed URL campaign for ${targetUrl}`, "URL Campaign Autopilot", "Completed");
+        addAgentLog(`Auto-renewed 3-banner URL campaign for ${targetUrl}`, "URL Campaign Autopilot", "Completed");
         triggerAutomationWebhook("URL_CAMPAIGN_RENEWED", { targetUrl, campaign: res });
       }
 
-      // Generoi samalla Nano Banana -bannerikuva
+      // Generoi kaikki 3 Nano Banana -taustakuvaa rinnakkain
       setImageLoading(true);
       try {
-        const imgRes = await fetch("/api/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "generate_image",
-            prompt: `${campaignForm.bannerStyle}. ${res.image_generation_prompt}. High quality e-commerce advertising banner photography, studio lighting, clean composition.`,
-          }),
-        });
-        const imgJson = await imgRes.json();
-        if (imgJson.imageUrl) {
-          setBannerImageUrl(imgJson.imageUrl);
-        }
-      } catch {
-        // Kuva ei estä tekstitulosten näyttöä
+        const updatedBanners = await Promise.all(
+          res.banners.map(async (b: any) => {
+            try {
+              const imgRes = await fetch("/api/generate", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "generate_image",
+                  aspectRatio: b.ratio,
+                  prompt: `${campaignForm.bannerStyle}. ${b.image_prompt}`,
+                }),
+              });
+              const imgJson = await imgRes.json();
+              return { ...b, imageUrl: imgJson.imageUrl || null };
+            } catch {
+              return b;
+            }
+          })
+        );
+        setBannerVariants(updatedBanners);
       } finally {
         setImageLoading(false);
       }
     }
   };
+
 
   // 2. X (TWITTER) & LINKEDIN GENEROINTI
   const handleGenerateSocial = async (e: React.FormEvent) => {
@@ -895,60 +1028,109 @@ export default function MarketFlowApp() {
               </button>
             </form>
 
-            {campaignResult && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Generated Banner Visual */}
-                <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase text-slate-400">Generated Ad Banner</span>
-                    {bannerImageUrl && (
-                      <a
-                        href={bannerImageUrl}
-                        download="marketflow-banner.png"
-                        className="text-xs bg-emerald-50 text-emerald-700 font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1"
-                      >
-                        <Download className="w-3.5 h-3.5" /> Download PNG
-                      </a>
-                    )}
-                  </div>
-
-                  <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-900 min-h-[240px] flex items-center justify-center">
-                    {imageLoading ? (
-                      <div className="text-xs text-emerald-300 animate-pulse">Generating custom AI banner artwork...</div>
-                    ) : bannerImageUrl ? (
-                      <div className="relative w-full">
-                        <img src={bannerImageUrl} alt="Generated Ad Banner" className="w-full h-64 object-cover opacity-80" />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent p-5 flex flex-col justify-end text-white">
-                          <div className="text-xl font-bold leading-tight">{campaignResult.banner_headline}</div>
-                          <div className="text-xs text-slate-200 mt-1">{campaignResult.banner_subtext}</div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="p-6 text-center text-white space-y-2">
-                        <div className="text-lg font-bold">{campaignResult.banner_headline}</div>
-                        <div className="text-xs text-slate-300">{campaignResult.banner_subtext}</div>
-                      </div>
-                    )}
-                  </div>
+                        {campaignResult && (
+              <div className="space-y-6">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-semibold text-slate-900">
+                    Generated Ad Banner Suite (3 Formats)
+                  </h2>
+                  {imageLoading && (
+                    <span className="text-xs font-medium text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full animate-pulse">
+                      Rendering Nano Banana AI visuals...
+                    </span>
+                  )}
                 </div>
 
-                {/* Ready-to-publish Copy */}
+                {/* 3 VISUAALISTA BANNERIKORTTIA */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  {bannerVariants.map((b, idx) => {
+                    const fallbackBg =
+                      idx === 0
+                        ? "from-[#062822] via-emerald-900 to-teal-800"
+                        : idx === 1
+                        ? "from-slate-800 via-indigo-950 to-slate-900"
+                        : "from-amber-900 via-orange-900 to-stone-900";
+
+                    return (
+                      <div key={idx} className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between space-y-4 shadow-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-slate-600">{b.format_name}</span>
+                          <span className="text-[10px] font-semibold bg-slate-100 px-2 py-0.5 rounded text-slate-500">
+                            {b.ratio}
+                          </span>
+                        </div>
+
+                        {/* Bannerin visuaalinen esikatselu */}
+                        <div
+                          className={`relative rounded-xl overflow-hidden bg-gradient-to-br ${fallbackBg} min-h-[260px] flex flex-col justify-between p-5 text-white shadow-inner`}
+                        >
+                          {b.imageUrl && (
+                            <img
+                              src={b.imageUrl}
+                              alt={b.headline}
+                              className="absolute inset-0 w-full h-full object-cover"
+                            />
+                          )}
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/15" />
+
+                          {/* Yläkulman tarjousmerkki */}
+                          <div className="relative z-10">
+                            <span className="inline-block bg-emerald-500 text-slate-950 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-md">
+                              {b.badge}
+                            </span>
+                          </div>
+
+                          {/* Alareunan otsikko & CTA-nappi */}
+                          <div className="relative z-10 space-y-2 pt-12">
+                            <div className="text-lg font-extrabold leading-tight drop-shadow-xs">
+                              {b.headline}
+                            </div>
+                            <div className="text-xs text-slate-200 leading-snug">
+                              {b.subtext}
+                            </div>
+                            <div className="pt-1">
+                              <span className="inline-block bg-emerald-400 text-slate-950 text-[11px] font-bold px-3.5 py-1.5 rounded-lg shadow-xs">
+                                {b.cta} →
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => downloadComposedBanner(b, idx)}
+                          className="w-full bg-[#062822] hover:bg-emerald-900 text-white text-xs font-semibold py-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all"
+                        >
+                          <Download className="w-3.5 h-3.5 text-emerald-400" />
+                          Download Ready PNG ({b.ratio})
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* VALMIIT MAINOSTEKSTIT & SEO */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
                   <div className="flex justify-between items-center">
-                    <span className="text-xs font-bold uppercase text-slate-400">Ready-to-Launch Social Ad Copy</span>
-                    <button onClick={() => copyText(campaignResult.ad_copy, "camp-ad")} className="text-xs text-emerald-700 flex items-center gap-1">
-                      {copiedKey === "camp-ad" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copy
+                    <span className="text-xs font-bold uppercase text-slate-400">Ready-to-Launch Ad Copy</span>
+                    <button onClick={() => copyText(campaignResult.ad_copy, "camp-ad")} className="text-xs text-emerald-700 font-medium flex items-center gap-1">
+                      {copiedKey === "camp-ad" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copy Text
                     </button>
                   </div>
                   <div className="bg-slate-50 p-4 rounded-xl text-sm text-slate-700 whitespace-pre-line">{campaignResult.ad_copy}</div>
-                  <div className="text-xs bg-emerald-50/70 p-3 rounded-xl text-emerald-950">
-                    <strong>SEO Title:</strong> {campaignResult.seo_title}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div className="bg-emerald-50/70 p-3 rounded-xl text-emerald-950">
+                      <strong>SEO Title:</strong> {campaignResult.seo_title}
+                    </div>
+                    <div className="bg-emerald-50/70 p-3 rounded-xl text-emerald-950">
+                      <strong>SEO Description:</strong> {campaignResult.seo_description}
+                    </div>
                   </div>
                 </div>
               </div>
-            )}
+              )}
           </div>
-        )}
+            )}
+
 
         {/* 3. X (TWITTER) & LINKEDIN STUDIO */}
         {activeTab === "social" && (

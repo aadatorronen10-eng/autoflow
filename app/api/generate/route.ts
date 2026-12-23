@@ -11,7 +11,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const ai = new GoogleGenAI({ apiKey });
 
-        // KUVAGENEROINTI (Nano Banana / Gemini Image) bannerimainoksille
+            // KUVAGENEROINTI (Nano Banana / Gemini Image) 3 eri kuvasuhteella
     if (body.action === "generate_image") {
       const imageModels = ["gemini-3.5-flash-image", "gemini-2.5-flash-image"];
       let lastImgErr: any = null;
@@ -21,6 +21,11 @@ export async function POST(req: Request) {
           const imgRes = await ai.models.generateContent({
             model: imgModel,
             contents: body.prompt,
+            config: {
+              imageConfig: {
+                aspectRatio: body.aspectRatio || "1:1",
+              },
+            },
           });
           const parts = imgRes.candidates?.[0]?.content?.parts || [];
           for (const part of parts) {
@@ -40,6 +45,7 @@ export async function POST(req: Request) {
         { status: 500 }
       );
     }
+
 
 
     // URL-SISÄLLÖN HAKU TAUSTALLA (jos käyttäjä antoi verkkokaupan sivun URL:n)
